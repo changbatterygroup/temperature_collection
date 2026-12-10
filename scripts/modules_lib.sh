@@ -27,8 +27,10 @@ module_exists() {
   [ -n "$(module_field "$1" 1)" ]
 }
 
+# Underscores aren't strictly valid in DNS names, but the existing modules
+# (ESP8266_Lab, ...) use them and OTA and mDNS work fine with them.
 valid_hostname() {
-  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?$ ]]
+  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9_-]{0,30}[A-Za-z0-9])?$ ]]
 }
 
 valid_ipv4() {

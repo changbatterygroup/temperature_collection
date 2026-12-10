@@ -50,7 +50,7 @@ TOPIC="${ARGS[1]:-}"
 LABEL="${ARGS[*]:2}"
 
 [ -f "$MODULES_FILE" ] || die "$MODULES_FILE not found"
-valid_hostname "$HOST" || die "'$HOST' is not a valid hostname (letters, digits, dashes; max 32 chars)"
+valid_hostname "$HOST" || die "'$HOST' is not a valid hostname (letters, digits, - and _; max 32 chars)"
 
 # --- 1. modules.conf row -----------------------------------------------------
 OLD_IP="-"

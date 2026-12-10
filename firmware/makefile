@@ -5,7 +5,8 @@
 #   make upload-ota-all                 update every module in modules.conf
 #
 # Shared secrets live in secrets.mk (copy secrets.mk.example). Per-module
-# values (hostname, topic, IP) come from ../modules.conf. If one module needs a
+# values (hostname, topic, IP) come from ../modules.conf. Build and upload
+# commands are not echoed, because they contain the secrets. If one module needs a
 # different value for a shared secret, put it in secrets.<hostname>.mk.
 
 FIRMWARE_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
@@ -94,7 +95,7 @@ list:
 
 compile:
 	@echo "--- Compiling $(MODULE) (topic $(TOPIC), SSID $(WIFI_SSID)) ---"
-	$(CLI) compile --fqbn $(BOARD_FQBN) \
+	@$(CLI) compile --fqbn $(BOARD_FQBN) \
 		--build-path "$(BUILD_DIR)" \
 		--build-property "build.extra_flags=$(BUILD_FLAGS)" \
 		"$(FIRMWARE_DIR)"
@@ -102,13 +103,13 @@ compile:
 upload: compile
 	@echo "--- Uploading $(MODULE) to $(PORT) via USB ---"
 	@if [ ! -e "$(PORT)" ]; then echo "Error: $(PORT) not found. Plug the module in or pass PORT=..."; exit 1; fi
-	$(CLI) upload -p $(PORT) --fqbn $(BOARD_FQBN) --input-dir "$(BUILD_DIR)" "$(FIRMWARE_DIR)"
+	@$(CLI) upload -p $(PORT) --fqbn $(BOARD_FQBN) --input-dir "$(BUILD_DIR)" "$(FIRMWARE_DIR)"
 
 upload-ota: compile
 	@if [ "$(LOCAL_ESP_IP)" = "-" ] || [ -z "$(LOCAL_ESP_IP)" ]; then \
 		echo "Error: $(MODULE) has no IP in modules.conf yet. Flash it over USB and run scripts/add_module.sh first."; exit 1; fi
 	@echo "--- Uploading $(MODULE) to $(LOCAL_ESP_IP) via OTA ---"
-	$(CLI) upload --port $(LOCAL_ESP_IP) \
+	@$(CLI) upload --port $(LOCAL_ESP_IP) \
 		--fqbn $(BOARD_FQBN) \
 		--input-dir "$(BUILD_DIR)" \
 		--upload-field password=$(OTA_PASSWORD) \
