@@ -51,27 +51,55 @@ const unsigned long WIFI_CONNECT_TIMEOUT = 30000; // 30 secs
 int failedRequests = 0;
 const int MAX_FAILED_REQUESTS = 5;
 
-void logMessage(const char *format, ...) {
+// Logging levels:
+//   logMessage  -> serial + syslog (INFO):  boot and OTA events, rare
+//   logError    -> serial + syslog (ERROR): anything that went wrong
+//   logSerial   -> serial only:             routine successes. A reading that
+//                  reached the server already shows in PublishDataServer.log,
+//                  so sending it to syslog too only fills the disk.
+// Standard syslog severity for errors (RFC 5424); PRI_INFO comes from SimpleSyslog.
+const uint8_t SYSLOG_SEVERITY_ERROR = 3;
+
+static void vlog(bool remote, uint8_t priority, const char *format, va_list args) {
   char buf[256];
+  vsnprintf(buf, sizeof(buf), format, args);
+  Serial.print(buf);
+  if (remote) {
+    syslog.printf(FAC_USER, priority, (char *)"%s", buf);
+  }
+}
+
+void logMessage(const char *format, ...) {
   va_list args;
   va_start(args, format);
-  vsnprintf(buf, sizeof(buf), format, args);
+  vlog(true, PRI_INFO, format, args);
   va_end(args);
+}
 
-  Serial.print(buf);
-  syslog.printf(FAC_USER, PRI_INFO, "%s", buf);
+void logError(const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  vlog(true, SYSLOG_SEVERITY_ERROR, format, args);
+  va_end(args);
+}
+
+void logSerial(const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  vlog(false, PRI_INFO, format, args);
+  va_end(args);
 }
 
 void sendDataToServer() {
   if (WiFi.status() != WL_CONNECTED) {
-    logMessage("WiFi Disconnected. Cannot send data.");
+    logError("WiFi Disconnected. Cannot send data.\n");
     WiFi.reconnect();
     return;
   }
 
   // Check if sensor was found during setup
   if (!bme_status) {
-    logMessage("%s\n", "BME sensor missing. Cannot read.");
+    logError("BME sensor missing. Cannot read.\n");
     failedRequests++;
     return;
   }
@@ -111,7 +139,7 @@ void sendDataToServer() {
     int httpCode = http.POST(output);
     
     if (httpCode > 0) {
-        logMessage("Payload sent. C:%.2f, F:%.2f, hPa:%.2f, H:%.2f\n", 
+        logSerial("Payload sent. C:%.2f, F:%.2f, hPa:%.2f, H:%.2f\n", 
                    (float)doc["celcius"], 
                    (float)doc["fahrenheit"], 
                    (float)doc["pressure"], 
@@ -123,7 +151,13 @@ void sendDataToServer() {
     payload.replace("\n", "");
     payload.replace("\r", "");
 
-    logMessage("[HTTP] Code=%d  Response: %s\n", httpCode, payload.c_str());
+    if (httpCode >= 200 && httpCode < 300) {
+      logSerial("[HTTP] Code=%d  Response: %s\n", httpCode, payload.c_str());
+    } else {
+      // e.g. 401 bad API key, 503 server buffering because the broker is down,
+      // or a negative code when the server couldn't be reached at all.
+      logError("[HTTP] Code=%d  Response: %s\n", httpCode, payload.c_str());
+    }
 
     if(httpCode > 0) {
       failedRequests = 0;
@@ -133,12 +167,12 @@ void sendDataToServer() {
     
     http.end();
   } else {
-    logMessage("[HTTP] Unable to connect\n");
+    logError("[HTTP] Unable to connect\n");
     failedRequests++;
   }
 
   if(failedRequests >= MAX_FAILED_REQUESTS) {
-    logMessage("Max failed requests reached. Restarting...\n");
+    logError("Max failed requests reached. Restarting...\n");
     delay(1000);
     ESP.restart();
   }
@@ -150,7 +184,7 @@ void setup() {
   logMessage("\nBooting...");
 
   if (!server_ip.fromString(SERVER_IP)) {
-      logMessage("FATAL: Could not parse SERVER_IP address. Halting.");
+      logError("FATAL: Could not parse SERVER_IP address. Halting.\n");
       while (true) { delay(1000); }
   }
 
@@ -160,7 +194,7 @@ void setup() {
   // We do this once in setup rather than in the loop
   bme_status = bme.begin(); // Try 0x76 first, change to 0x77 if needed
   if (!bme_status) {
-      logMessage("BME280 sensor not found!");
+      logError("BME280 sensor not found!\n");
   } else {
       logMessage("BME280 Found. Configuring Forced Mode.");
       
@@ -183,7 +217,7 @@ void setup() {
       if (millis() - wifiStart >= WIFI_CONNECT_TIMEOUT) {
           // Wrong SSID/password or no AP in range: say so and retry from scratch
           // instead of hanging forever. scripts/add_module.sh watches for this line.
-          logMessage("\nWiFi FAILED: could not connect to %s. Restarting...\n", ssid);
+          logError("\nWiFi FAILED: could not connect to %s. Restarting...\n", ssid);
           delay(1000);
           ESP.restart();
       }
@@ -200,8 +234,8 @@ void setup() {
   ArduinoOTA.setPassword(ota_password);
   ArduinoOTA.onStart([]() { logMessage("OTA Update: Start"); });
   ArduinoOTA.onEnd([]() { logMessage("\nOTA Update: End"); });
-  ArduinoOTA.onProgress([](unsigned int p, unsigned int t) { logMessage("OTA Progress: %u%%\r", (p / (t / 100))); });
-  ArduinoOTA.onError([](ota_error_t error) { logMessage("OTA Error[%u]", error); });
+  ArduinoOTA.onProgress([](unsigned int p, unsigned int t) { logSerial("OTA Progress: %u%%\r", (p / (t / 100))); });
+  ArduinoOTA.onError([](ota_error_t error) { logError("OTA Error[%u]\n", error); });
   ArduinoOTA.begin();
   logMessage("OTA Ready. Hostname: %s\n", ota_hostname);
   logMessage("------------------------------------");
