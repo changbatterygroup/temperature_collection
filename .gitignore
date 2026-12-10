@@ -9,3 +9,6 @@ firmware/secrets*.mk
 credentials.mk
 
 firmware/build/
+
+# Generated per machine by scripts/gen_rsyslog.sh
+syslog/

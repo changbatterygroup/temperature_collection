@@ -14,7 +14,8 @@
 #   -p, --port PORT    serial port (default /dev/ttyUSB0)
 #   --no-flash         don't flash; just find the IP and check the module
 #   --log FILE         PublishDataServer log to watch for the module's readings
-#                      (default $SERVER_LOG, else <repo>/logs/PublishDataServer.log)
+#                      (default $SERVER_LOG, else $SENSOR_LOG_DIR/PublishDataServer.log,
+#                      else <repo>/logs/PublishDataServer.log)
 #   --timeout SECS     how long to wait for the IP, and for a reading (default 75)
 #
 # Examples:
@@ -27,9 +28,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/modules_lib.sh"
 PORT="/dev/ttyUSB0"
 FLASH=1
 TIMEOUT=75
-LOG_FILE="${SERVER_LOG:-$REPO_ROOT/logs/PublishDataServer.log}"
+LOG_FILE="${SERVER_LOG:-${SENSOR_LOG_DIR:-$REPO_ROOT/logs}/PublishDataServer.log}"
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 ARGS=()
 while [ $# -gt 0 ]; do
@@ -151,11 +152,13 @@ info "Saved $HOST $IP in modules.conf"
 [ "$OLD_IP" = "-" ] || [ "$OLD_IP" = "$IP" ] || warn "$HOST's IP changed from $OLD_IP to $IP"
 
 "$REPO_ROOT/scripts/gen_telegraf.sh"
+"$REPO_ROOT/scripts/gen_rsyslog.sh"
 
 cat <<EOF
 
 Done. Next:
   - Reserve $IP for $HOST in the router's DHCP settings, so it keeps this IP.
   - Restart telegraf to start ping monitoring:  (cd docker && docker compose up -d --build telegraf)
+  - Install the syslog rule so its logs land in $HOST.log:  scripts/gen_rsyslog.sh --install
   - Commit modules.conf and docker/telegraf/config/sensors.conf.
 EOF

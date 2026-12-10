@@ -85,5 +85,6 @@ for f in "${FILES[@]}"; do
 done
 
 "$REPO_ROOT/scripts/gen_telegraf.sh"
+"$REPO_ROOT/scripts/gen_rsyslog.sh"
 echo
 make -s -C "$FIRMWARE_DIR" list
