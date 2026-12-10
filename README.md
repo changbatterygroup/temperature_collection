@@ -9,7 +9,7 @@ This is where all the code related to temperature collection on the raspberry pi
 | `firmware/secrets.mk` | Shared secrets (gitignored). Copy from `secrets.mk.example` |
 | `firmware/secrets.<hostname>.mk` | Optional per-module overrides of a shared secret (gitignored) |
 | `modules.conf` | One line per module: hostname, MQTT topic, IP, label. No secrets |
-| `scripts/` | `add_module.sh`, `gen_telegraf.sh`, `gen_rsyslog.sh`, `import_legacy.sh` |
+| `scripts/` | `add_module.sh`, `scan.sh`, `gen_telegraf.sh`, `gen_rsyslog.sh`, `import_legacy.sh` |
 | `Server/` | Flask server the modules POST to; publishes to MQTT |
 | `docker/` | Telegraf, pinging every module and writing the stats to InfluxDB |
 
@@ -24,22 +24,24 @@ Without old folders: `cp firmware/secrets.mk.example firmware/secrets.mk` and fi
 
 ## Adding a new module
 
-Needs `arduino-cli` (with the esp8266 core) and, for the mDNS fallback, `avahi-utils`.
+Needs `arduino-cli` (with the esp8266 core) and `python3`.
 
-1. Plug the module into the Pi over USB.
+`scripts/scan.sh` shows what's plugged in over USB and every module on the network (from `arduino-cli board list`), and flags modules missing from `modules.conf` or whose IP changed.
+
+1. Plug the module into the Pi over USB. `scripts/scan.sh` should list it as `/dev/ttyUSB0`.
 2. Run:
    ```bash
    scripts/add_module.sh <hostname> <mqtt/topic> [label]
    # e.g. scripts/add_module.sh vigor2 gloveboxes/vigor2 "Vigor 2 Sensor"
    ```
    This adds the module to `modules.conf`, flashes it, reads its IP from the serial port (or mDNS), pings it, waits for the server to publish a reading on its topic, saves the IP and regenerates the telegraf config.
-   Set `SENSOR_LOG_DIR` (see Logs) if the server runs from a different checkout, and pass `-p /dev/ttyUSB1` for another serial port.
+   The USB port is found automatically (pass `-p PORT` if several are plugged in). Set `SENSOR_LOG_DIR` (see Logs) if the server runs from a different checkout.
 3. Reserve the IP for the module in the router's DHCP settings.
 4. `cd docker && docker compose up -d --build telegraf`
 5. `scripts/gen_rsyslog.sh --install`, so its syslog lines go to `logs/<hostname>.log`.
 6. Commit `modules.conf` and `docker/telegraf/config/sensors.conf`.
 
-If a module's IP changes: `scripts/add_module.sh --no-flash <hostname>` finds it again over mDNS (or serial, if plugged in).
+If a module's IP changes (`scan.sh` will say so): `scripts/add_module.sh --no-flash <hostname>` finds it again on the network.
 
 ## Updating firmware
 

@@ -11,7 +11,7 @@
 #   5. save the IP in modules.conf and regenerate the telegraf ping config
 #
 # Options:
-#   -p, --port PORT    serial port (default /dev/ttyUSB0)
+#   -p, --port PORT    serial port (default: the one USB serial port arduino-cli finds)
 #   --no-flash         don't flash; just find the IP and check the module
 #   --log FILE         PublishDataServer log to watch for the module's readings
 #                      (default $SERVER_LOG, else $SENSOR_LOG_DIR/PublishDataServer.log,
@@ -25,7 +25,7 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/modules_lib.sh"
 
-PORT="/dev/ttyUSB0"
+PORT=""
 FLASH=1
 TIMEOUT=75
 LOG_FILE="${SERVER_LOG:-${SENSOR_LOG_DIR:-$REPO_ROOT/logs}/PublishDataServer.log}"
@@ -74,6 +74,17 @@ info "modules.conf: $HOST -> topic $TOPIC"
 
 # --- 2. flash over USB ---------------------------------------------------------
 if [ "$FLASH" = 1 ]; then
+  if [ -z "$PORT" ]; then
+    mapfile -t USB_PORTS < <(usb_serial_ports)
+    case ${#USB_PORTS[@]} in
+      1) PORT="${USB_PORTS[0]}"; info "Found the module on $PORT" ;;
+      0) die "No module found on USB (arduino-cli board list shows no /dev/ttyUSB* or /dev/ttyACM*).
+       - Is the cable a data cable? Charge-only cables are common; try another.
+       - Run 'sudo dmesg -w' and replug: you should see ch341 or cp210x attach to ttyUSB0.
+       - Already flashed and on WiFi? Use --no-flash." ;;
+      *) die "More than one USB serial port: ${USB_PORTS[*]}. Unplug the extras or pass -p PORT" ;;
+    esac
+  fi
   [ -e "$PORT" ] || die "$PORT not found. Plug the module in, pass -p PORT, or use --no-flash"
   info "Flashing $HOST over USB ($PORT)"
   make -C "$FIRMWARE_DIR" --no-print-directory upload MODULE="$HOST" PORT="$PORT"
@@ -101,25 +112,23 @@ ip_from_serial() {
   return 1
 }
 
-ip_from_mdns() {
-  command -v avahi-browse >/dev/null || { warn "avahi-browse not installed (sudo apt install avahi-utils)"; return 1; }
-  info "Looking for $HOST over mDNS (_arduino._tcp)" >&2
-  # Resolved lines: =;iface;proto;name;type;domain;hostname;address;port;txt
-  avahi-browse -rpt _arduino._tcp 2>/dev/null |
-    awk -F';' -v h="$HOST" '$1 == "=" && $3 == "IPv4" && $4 == h {print $8; exit}' |
-    grep . || return 1
+ip_from_network() {
+  # Modules running the firmware advertise OTA over mDNS under their hostname;
+  # arduino-cli board list shows them as network ports.
+  info "Looking for $HOST on the network (arduino-cli board list)" >&2
+  network_ip "$HOST" | grep . || return 1
 }
 
 IP=""
-if [ -e "$PORT" ]; then
+if [ -n "$PORT" ] && [ -e "$PORT" ]; then
   IP="$(ip_from_serial || true)"
   if [ "$IP" = "FAILED" ]; then
     die "$HOST could not join WiFi. Check WIFI_SSID/WIFI_PASS in firmware/secrets.mk (it keeps retrying every ~30s)"
   fi
   [ -n "$IP" ] || warn "No IP seen on $PORT"
 fi
-[ -n "$IP" ] || IP="$(ip_from_mdns || true)"
-[ -n "$IP" ] || die "Could not find $HOST's IP over serial or mDNS. Run 'make -C firmware monitor' and watch it boot"
+[ -n "$IP" ] || IP="$(ip_from_network || true)"
+[ -n "$IP" ] || die "Could not find $HOST's IP over serial or on the network. Run scripts/scan.sh to see what's out there, or 'make -C firmware monitor' and watch it boot"
 valid_ipv4 "$IP" || die "Got '$IP', which is not an IPv4 address"
 info "$HOST is at $IP"
 

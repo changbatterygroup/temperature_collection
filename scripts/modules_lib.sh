@@ -51,3 +51,19 @@ set_module() {
   ' "$MODULES_FILE" > "$tmp"
   cat "$tmp" > "$MODULES_FILE" && rm -f "$tmp"
 }
+
+# What arduino-cli sees: "protocol<TAB>address<TAB>name<TAB>board" lines.
+board_list() {
+  python3 -I "$REPO_ROOT/scripts/board_list.py" "${1:-5s}"
+}
+
+# USB serial ports only: the Pi's own UARTs (/dev/ttyAMA*, /dev/ttyS*) are
+# also listed by arduino-cli but are never a module.
+usb_serial_ports() {
+  board_list "${1:-2s}" | awk -F'\t' '$1 == "serial" && $2 ~ /^\/dev\/tty(USB|ACM)/ {print $2}'
+}
+
+# network_ip <hostname>: IP of a module advertising OTA under that name.
+network_ip() {
+  board_list | awk -F'\t' -v h="$1" '$1 == "network" && tolower($3) == tolower(h) {print $2; exit}'
+}

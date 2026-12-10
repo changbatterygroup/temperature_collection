@@ -14,7 +14,18 @@ MODULES_FILE ?= $(abspath $(FIRMWARE_DIR)/../modules.conf)
 SECRETS_FILE ?= $(FIRMWARE_DIR)/secrets.mk
 
 BOARD_FQBN := esp8266:esp8266:nodemcuv2
-PORT ?= /dev/ttyUSB0
+# Serial port: PORT=..., else the one USB serial port arduino-cli finds.
+PORT ?=
+FIND_PORT = $$(python3 -I "$(FIRMWARE_DIR)/../scripts/board_list.py" 2s | awk -F'\t' '$$1 == "serial" && $$2 ~ /^\/dev\/tty(USB|ACM)/ {print $$2}')
+# Shell snippet: sets $$port, or stops with a message.
+RESOLVE_PORT = port="$(PORT)"; \
+	if [ -z "$$port" ]; then \
+		ports="$(FIND_PORT)"; n=$$(printf '%s' "$$ports" | grep -c .); \
+		if [ "$$n" = 0 ]; then echo "Error: no module on USB (/dev/ttyUSB*, /dev/ttyACM*). Check it's a data cable; 'sudo dmesg -w' while replugging shows what attaches."; exit 1; fi; \
+		if [ "$$n" != 1 ]; then echo "Error: several USB serial ports:" $$ports "- pass PORT=..."; exit 1; fi; \
+		port="$$ports"; \
+	fi; \
+	if [ ! -e "$$port" ]; then echo "Error: $$port not found. Pass PORT=..."; exit 1; fi
 BAUD_RATE := 115200
 CLI := arduino-cli
 
@@ -83,10 +94,10 @@ help:
 	@echo "------------------------------------------------------------------"
 	@echo "  make list                        - Show the modules in modules.conf."
 	@echo "  make compile MODULE=<name>       - Compile the sketch for one module."
-	@echo "  make upload MODULE=<name>        - Compile and upload via USB (PORT=$(PORT))."
+	@echo "  make upload MODULE=<name>        - Compile and upload via USB (finds the port, or PORT=...)."
 	@echo "  make upload-ota MODULE=<name>    - Compile and upload over WiFi (OTA)."
 	@echo "  make upload-ota-all              - OTA-update every module with an IP."
-	@echo "  make monitor                     - Open the serial monitor on PORT."
+	@echo "  make monitor                     - Serial monitor (finds the port, or PORT=...)."
 	@echo "  make clean                       - Delete build output."
 	@echo "------------------------------------------------------------------"
 
@@ -101,9 +112,9 @@ compile:
 		"$(FIRMWARE_DIR)"
 
 upload: compile
-	@echo "--- Uploading $(MODULE) to $(PORT) via USB ---"
-	@if [ ! -e "$(PORT)" ]; then echo "Error: $(PORT) not found. Plug the module in or pass PORT=..."; exit 1; fi
-	@$(CLI) upload -p $(PORT) --fqbn $(BOARD_FQBN) --input-dir "$(BUILD_DIR)" "$(FIRMWARE_DIR)"
+	@$(RESOLVE_PORT); \
+	echo "--- Uploading $(MODULE) to $$port via USB ---"; \
+	$(CLI) upload -p "$$port" --fqbn $(BOARD_FQBN) --input-dir "$(BUILD_DIR)" "$(FIRMWARE_DIR)"
 
 upload-ota: compile
 	@if [ "$(LOCAL_ESP_IP)" = "-" ] || [ -z "$(LOCAL_ESP_IP)" ]; then \
@@ -124,9 +135,9 @@ upload-ota-all:
 	echo "--- All modules updated ---"
 
 monitor:
-	@echo "--- Serial monitor on $(PORT) (Ctrl+C to exit) ---"
-	@if [ ! -e "$(PORT)" ]; then echo "Error: $(PORT) not found. Pass PORT=..."; exit 1; fi
-	$(CLI) monitor -p $(PORT) --config baudrate=$(BAUD_RATE)
+	@$(RESOLVE_PORT); \
+	echo "--- Serial monitor on $$port (Ctrl+C to exit) ---"; \
+	$(CLI) monitor -p "$$port" --config baudrate=$(BAUD_RATE)
 
 clean:
 	@echo "--- Cleaning build output ---"
