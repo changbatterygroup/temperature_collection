@@ -46,6 +46,8 @@ SimpleSyslog syslog(ota_hostname, ota_hostname, SERVER_IP);
 unsigned long previousMillis = 0;
 const long INTERVAL = 30000; // 30 secs
 
+const unsigned long WIFI_CONNECT_TIMEOUT = 30000; // 30 secs
+
 int failedRequests = 0;
 const int MAX_FAILED_REQUESTS = 5;
 
@@ -176,9 +178,17 @@ void setup() {
   WiFi.persistent(true);
 
   logMessage("Connecting to WiFi SSID: %s\n", ssid);
+  unsigned long wifiStart = millis();
   while (WiFi.status() != WL_CONNECTED) {
+      if (millis() - wifiStart >= WIFI_CONNECT_TIMEOUT) {
+          // Wrong SSID/password or no AP in range: say so and retry from scratch
+          // instead of hanging forever. scripts/add_module.sh watches for this line.
+          logMessage("\nWiFi FAILED: could not connect to %s. Restarting...\n", ssid);
+          delay(1000);
+          ESP.restart();
+      }
       delay(500);
-      logMessage(".");
+      Serial.print(".");
   }
 
   logMessage("\nWiFi connected!\n");
@@ -203,6 +213,9 @@ void loop() {
 
   if (currentMillis - previousMillis >= INTERVAL) {
       previousMillis = currentMillis;
+      // Serial only (not syslog): lets scripts/add_module.sh find the IP
+      // even if it opened the port after the boot messages went by.
+      Serial.printf("Local IP Address: %s\n", WiFi.localIP().toString().c_str());
       sendDataToServer();
   }
 }
