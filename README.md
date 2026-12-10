@@ -1,2 +1,58 @@
 # temperature_collection
-This is where all the code related to temperature collection on the rasberry pi will be held
+This is where all the code related to temperature collection on the raspberry pi will be held.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `firmware/` | The one ESP8266 sketch and makefile, shared by every sensor module |
+| `firmware/secrets.mk` | Shared secrets (gitignored). Copy from `secrets.mk.example` |
+| `firmware/secrets.<hostname>.mk` | Optional per-module overrides of a shared secret (gitignored) |
+| `modules.conf` | One line per module: hostname, MQTT topic, IP, label. No secrets |
+| `scripts/` | `add_module.sh`, `gen_telegraf.sh`, `import_legacy.sh` |
+| `Server/` | Flask server the modules POST to; publishes to MQTT |
+| `docker/` | Telegraf, pinging every module and writing the stats to InfluxDB |
+
+## First-time setup (migrating from the old `ESP8266_*` folders)
+
+```bash
+scripts/import_legacy.sh /home/changlab/Arduino/temperature_collection
+```
+This reads each old `ESP8266_*/credentials.mk` and writes `firmware/secrets.mk`, rows in `modules.conf` and the telegraf ping config. The old folders aren't touched. Then check the result with `make -C firmware list` and commit `modules.conf` and `docker/telegraf/config/sensors.conf`.
+
+Without old folders: `cp firmware/secrets.mk.example firmware/secrets.mk` and fill it in.
+
+## Adding a new module
+
+Needs `arduino-cli` (with the esp8266 core) and, for the mDNS fallback, `avahi-utils`.
+
+1. Plug the module into the Pi over USB.
+2. Run:
+   ```bash
+   scripts/add_module.sh <hostname> <mqtt/topic> [label]
+   # e.g. scripts/add_module.sh vigor2 gloveboxes/vigor2 "Vigor 2 Sensor"
+   ```
+   This adds the module to `modules.conf`, flashes it, reads its IP from the serial port (or mDNS), pings it, waits for the server to publish a reading on its topic, saves the IP and regenerates the telegraf config.
+   Pass `--log /path/to/logs/PublishDataServer.log` if the server runs from a different checkout, and `-p /dev/ttyUSB1` for another serial port.
+3. Reserve the IP for the module in the router's DHCP settings.
+4. `cd docker && docker compose up -d --build telegraf`
+5. Commit `modules.conf` and `docker/telegraf/config/sensors.conf`.
+
+If a module's IP changes: `scripts/add_module.sh --no-flash <hostname>` finds it again over mDNS (or serial, if plugged in).
+
+## Updating firmware
+
+```bash
+make -C firmware upload-ota MODULE=<hostname>   # one module over WiFi
+make -C firmware upload-ota-all                 # every module with an IP
+make -C firmware upload MODULE=<hostname>       # over USB
+make -C firmware monitor                        # serial monitor
+make -C firmware help
+```
+
+If a module can't join WiFi within 30 seconds of booting, it prints `WiFi FAILED` on serial and restarts.
+
+## Notes
+
+- Telegraf won't start if `sensors.conf` has no modules in it (no inputs), so add at least one module before you rebuild it.
+- The ping stats carry a `device_name` tag (the label) and a `module` tag (the hostname).
