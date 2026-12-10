@@ -91,15 +91,20 @@ if [ "$FLASH" = 1 ]; then
 fi
 
 # --- 3. find the IP ------------------------------------------------------------
+SERIAL_SEEN="$(mktemp)"
+trap 'rm -f "$SERIAL_SEEN"' EXIT
+
 ip_from_serial() {
   local line deadline=$((SECONDS + TIMEOUT))
-  stty -F "$PORT" 115200 cs8 -cstopb -parenb raw -echo 2>/dev/null || return 1
+  # clocal: don't wait for a modem carrier signal, which a NodeMCU never sends.
+  stty -F "$PORT" 115200 cs8 -cstopb -parenb raw -echo clocal 2>/dev/null || return 1
   info "Waiting up to ${TIMEOUT}s for the module to report its IP on $PORT" >&2
   # The firmware prints "Local IP Address: x.x.x.x" at boot and every 30s,
   # and "WiFi FAILED" if it can't join the network within 30s.
   while [ $SECONDS -lt $deadline ]; do
     IFS= read -r -t $((deadline - SECONDS)) line || continue
     line="${line//$'\r'/}"
+    printf '%s\n' "$line" >> "$SERIAL_SEEN"
     if [[ "$line" == *"WiFi FAILED"* ]]; then
       echo "FAILED"
       return 0
@@ -125,7 +130,15 @@ if [ -n "$PORT" ] && [ -e "$PORT" ]; then
   if [ "$IP" = "FAILED" ]; then
     die "$HOST could not join WiFi. Check WIFI_SSID/WIFI_PASS in firmware/secrets.mk (it keeps retrying every ~30s)"
   fi
-  [ -n "$IP" ] || warn "No IP seen on $PORT"
+  if [ -z "$IP" ]; then
+    if [ -s "$SERIAL_SEEN" ]; then
+      warn "No IP seen on $PORT. Last lines the module printed:"
+      tail -n 15 "$SERIAL_SEEN" | cat -v | sed 's/^/    | /' >&2
+      echo "    (repeated 'Booting...' or 'rst cause' = the module keeps resetting, often a power problem)" >&2
+    else
+      warn "No IP seen on $PORT, and the module printed nothing at all in ${TIMEOUT}s"
+    fi
+  fi
 fi
 [ -n "$IP" ] || IP="$(ip_from_network || true)"
 [ -n "$IP" ] || die "Could not find $HOST's IP over serial or on the network. Run scripts/scan.sh to see what's out there, or 'make -C firmware monitor' and watch it boot"
