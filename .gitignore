@@ -1,5 +1,11 @@
 *.log
-*.mk
 .env
 __pycache__/
 *.db
+
+# Secrets: shared ones and per-module overrides
+firmware/secrets*.mk
+# Legacy per-module credentials, in case old folders are still around
+credentials.mk
+
+firmware/build/
